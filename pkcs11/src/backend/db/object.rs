@@ -1,3 +1,5 @@
+use std::{collections::HashMap, mem::size_of, slice};
+
 use base64ct::{Base64, Encoding};
 use config_file::CertificateFormat;
 // Copyright 2020-2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -7,8 +9,6 @@ use cryptoki_sys::{CK_ULONG, CK_UNAVAILABLE_INFORMATION};
 use der::{asn1::OctetString, Decode, DecodePem, Encode};
 use log::{debug, error, info, trace, warn};
 use nethsm_sdk_rs::models::PublicKey;
-use std::collections::HashMap;
-use std::mem::size_of;
 
 use crate::{
     backend::{
@@ -34,19 +34,14 @@ use super::attr::{self, CkRawAttrTemplate};
 
 #[derive(Debug, Clone)]
 pub enum Attr {
+    Byte(u8),
     Bytes(Vec<u8>),
-    CkBbool([u8; size_of::<cryptoki_sys::CK_BBOOL>()]),
-    CkKeyType([u8; size_of::<cryptoki_sys::CK_KEY_TYPE>()]),
-    CkCertType([u8; size_of::<cryptoki_sys::CK_CERTIFICATE_TYPE>()]),
-    CkCertCategory([u8; size_of::<cryptoki_sys::CK_ULONG>()]),
-    CkMechanismType([u8; size_of::<cryptoki_sys::CK_MECHANISM_TYPE>()]),
-    CkObjectClass([u8; size_of::<cryptoki_sys::CK_OBJECT_CLASS>()]),
     CkUlong([u8; size_of::<cryptoki_sys::CK_ULONG>()]),
 }
 
 impl Attr {
-    const CK_TRUE: Self = Self::CkBbool([cryptoki_sys::CK_TRUE; 1]);
-    const CK_FALSE: Self = Self::CkBbool([cryptoki_sys::CK_FALSE; 1]);
+    const CK_TRUE: Self = Self::Byte(cryptoki_sys::CK_TRUE);
+    const CK_FALSE: Self = Self::Byte(cryptoki_sys::CK_FALSE);
 
     fn from_bool(value: bool) -> Self {
         if value {
@@ -58,38 +53,33 @@ impl Attr {
 
     pub fn as_bytes(&self) -> &[u8] {
         match self {
-            Self::CkBbool(v) => v,
-            Self::CkKeyType(v) => v,
-            Self::CkCertType(v) => v,
-            Self::CkCertCategory(v) => v,
-            Self::CkMechanismType(v) => v,
-            Self::CkObjectClass(v) => v,
-            Self::CkUlong(v) => v,
+            Self::Byte(v) => slice::from_ref(v),
             Self::Bytes(v) => v,
+            Self::CkUlong(v) => v,
         }
     }
 
     fn from_ck_key_type(src: CkKeyType) -> Self {
         let src: cryptoki_sys::CK_KEY_TYPE = src.into();
         #[cfg(target_endian = "little")]
-        Self::CkKeyType(src.to_le_bytes())
+        Self::CkUlong(src.to_le_bytes())
     }
 
     fn from_ck_cert_type(src: CkCertificateType) -> Self {
         let src: cryptoki_sys::CK_CERTIFICATE_TYPE = src.into();
         #[cfg(target_endian = "little")]
-        Self::CkCertType(src.to_le_bytes())
+        Self::CkUlong(src.to_le_bytes())
     }
 
     fn from_ck_cert_category(src: CkCertificateCategory) -> Self {
         let src: cryptoki_sys::CK_CERTIFICATE_CATEGORY = src.into();
         #[cfg(target_endian = "little")]
-        Self::CkCertCategory(src.to_le_bytes())
+        Self::CkUlong(src.to_le_bytes())
     }
 
     fn from_ck_mechanism_type(src: cryptoki_sys::CK_MECHANISM_TYPE) -> Self {
         #[cfg(target_endian = "little")]
-        Self::CkMechanismType(src.to_le_bytes())
+        Self::CkUlong(src.to_le_bytes())
     }
 
     fn from_ck_mechanism_type_vec(src: Vec<CkMechanismType>) -> Self {
@@ -104,7 +94,7 @@ impl Attr {
     fn from_ck_object_class(src: CkObjectClass) -> Self {
         let src: cryptoki_sys::CK_OBJECT_CLASS = src.into();
         #[cfg(target_endian = "little")]
-        Self::CkObjectClass(src.to_le_bytes())
+        Self::CkUlong(src.to_le_bytes())
     }
 
     fn from_ck_ulong(src: cryptoki_sys::CK_ULONG) -> Self {
