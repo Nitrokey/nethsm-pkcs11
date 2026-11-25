@@ -36,15 +36,12 @@ use super::attr::{self, CkRawAttrTemplate};
 pub enum Attr {
     Bytes(Vec<u8>),
     CkBbool([u8; size_of::<cryptoki_sys::CK_BBOOL>()]),
-    CkByte([u8; size_of::<cryptoki_sys::CK_BYTE>()]),
     CkKeyType([u8; size_of::<cryptoki_sys::CK_KEY_TYPE>()]),
     CkCertType([u8; size_of::<cryptoki_sys::CK_CERTIFICATE_TYPE>()]),
     CkCertCategory([u8; size_of::<cryptoki_sys::CK_ULONG>()]),
     CkMechanismType([u8; size_of::<cryptoki_sys::CK_MECHANISM_TYPE>()]),
     CkObjectClass([u8; size_of::<cryptoki_sys::CK_OBJECT_CLASS>()]),
     CkUlong([u8; size_of::<cryptoki_sys::CK_ULONG>()]),
-    #[allow(dead_code)]
-    Sensitive,
 }
 
 impl Attr {
@@ -62,7 +59,6 @@ impl Attr {
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             Self::CkBbool(v) => v,
-            Self::CkByte(v) => v,
             Self::CkKeyType(v) => v,
             Self::CkCertType(v) => v,
             Self::CkCertCategory(v) => v,
@@ -70,14 +66,7 @@ impl Attr {
             Self::CkObjectClass(v) => v,
             Self::CkUlong(v) => v,
             Self::Bytes(v) => v,
-            Self::Sensitive => &[0u8; 0],
         }
-    }
-
-    #[allow(dead_code)]
-    fn from_ck_byte(src: cryptoki_sys::CK_BYTE) -> Self {
-        #[cfg(target_endian = "little")]
-        Self::CkByte(src.to_le_bytes())
     }
 
     fn from_ck_key_type(src: CkKeyType) -> Self {
@@ -86,14 +75,12 @@ impl Attr {
         Self::CkKeyType(src.to_le_bytes())
     }
 
-    #[allow(dead_code)]
     fn from_ck_cert_type(src: CkCertificateType) -> Self {
         let src: cryptoki_sys::CK_CERTIFICATE_TYPE = src.into();
         #[cfg(target_endian = "little")]
         Self::CkCertType(src.to_le_bytes())
     }
 
-    #[allow(dead_code)]
     fn from_ck_cert_category(src: CkCertificateCategory) -> Self {
         let src: cryptoki_sys::CK_CERTIFICATE_CATEGORY = src.into();
         #[cfg(target_endian = "little")]
@@ -105,7 +92,6 @@ impl Attr {
         Self::CkMechanismType(src.to_le_bytes())
     }
 
-    #[allow(dead_code)]
     fn from_ck_mechanism_type_vec(src: Vec<CkMechanismType>) -> Self {
         #[cfg(target_endian = "little")]
         Self::Bytes(
@@ -603,14 +589,7 @@ impl Object {
         for mut raw_attr in tpl.iter() {
             match self.attr(raw_attr.type_()) {
                 Some(attr) => {
-                    let sres = match attr {
-                        Attr::Sensitive => {
-                            result = Err(Pkcs11Error::AttributeSensitive);
-                            raw_attr.set_unavailable();
-                            continue;
-                        }
-                        a => raw_attr.set_val_bytes(a.as_bytes()),
-                    };
+                    let sres = raw_attr.set_val_bytes(attr.as_bytes());
                     if matches!(sres, Err(attr::Error::BufTooSmall)) {
                         result = Err(Pkcs11Error::BufferTooSmall);
                         raw_attr.set_unavailable();
