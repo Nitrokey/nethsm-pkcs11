@@ -65,12 +65,7 @@ impl Attr<'_> {
     }
 
     fn from_ck_mechanism_type_vec(src: Vec<CkMechanismType>) -> Self {
-        #[cfg(target_endian = "little")]
-        Self::Bytes(
-            src.iter()
-                .flat_map(|x| cryptoki_sys::CK_MECHANISM_TYPE::from(*x).to_le_bytes())
-                .collect(),
-        )
+        src.as_slice().into()
     }
 
     fn from_ck_ulong(src: cryptoki_sys::CK_ULONG) -> Self {
@@ -107,6 +102,12 @@ impl From<CkCertificateType> for Attr<'_> {
     }
 }
 
+impl From<CkKeyType> for Attr<'_> {
+    fn from(value: CkKeyType) -> Self {
+        CK_ULONG::from(value).into()
+    }
+}
+
 impl From<CkObjectClass> for Attr<'_> {
     fn from(value: CkObjectClass) -> Self {
         CK_ULONG::from(value).into()
@@ -122,6 +123,18 @@ impl<'a> From<&'a [u8]> for Attr<'a> {
 impl From<Pkcs11Id<'_>> for Attr<'_> {
     fn from(value: Pkcs11Id<'_>) -> Self {
         Self::Bytes(value.into_bytes())
+    }
+}
+
+impl From<&[CkMechanismType]> for Attr<'_> {
+    fn from(value: &[CkMechanismType]) -> Self {
+        #[cfg(target_endian = "little")]
+        Self::Bytes(
+            value
+                .iter()
+                .flat_map(|x| CK_ULONG::from(*x).to_le_bytes())
+                .collect(),
+        )
     }
 }
 
@@ -224,17 +237,67 @@ impl CertificateData {
 }
 
 #[derive(Debug, Clone)]
+struct SecretKeyData {
+    allowed_mechanisms: Vec<CkMechanismType>,
+    encrypt: bool,
+    decrypt: bool,
+}
+
+impl SecretKeyData {
+    fn attr(&self, ty: CkAttributeType) -> Option<Attr<'_>> {
+        Some(match ty {
+            // § 4.7.2 Key objects
+            // missing: StartDate, EndDate, KeyGenMechanisms
+            // for Id, see Object::attr
+            CkAttributeType::KeyType => CkKeyType::GenericSecret.into(),
+            CkAttributeType::Derive => false.into(),
+            CkAttributeType::Local => false.into(),
+            CkAttributeType::AllowedMechanisms => self.allowed_mechanisms.as_slice().into(),
+
+            // § 4.10 Secret key objects
+            // missing: CheckValue, WrapTemplate, UnwrapTemplate, DeriveTemplate
+            CkAttributeType::Sensitive => true.into(),
+            CkAttributeType::Encrypt => self.encrypt.into(),
+            CkAttributeType::Decrypt => self.decrypt.into(),
+            CkAttributeType::Sign => false.into(),
+            CkAttributeType::Verify => false.into(),
+            CkAttributeType::Wrap => false.into(),
+            CkAttributeType::Unwrap => false.into(),
+            CkAttributeType::Extractable => false.into(),
+            CkAttributeType::AlwaysSensitive => true.into(),
+            CkAttributeType::NeverExtractable => true.into(),
+            CkAttributeType::WrapWithTrusted => false.into(),
+            CkAttributeType::Trusted => false.into(),
+
+            // § 6.8.2 Generic secret key objects
+            CkAttributeType::Value => Attr::ByteSlice(&[]),
+            CkAttributeType::ValueLen => 0.into(),
+
+            // Extra attributes that are not expected by the spec
+            CkAttributeType::AlwaysAuthenticate => false.into(),
+            CkAttributeType::SignRecover => false.into(),
+            CkAttributeType::VerifyRecover => false.into(),
+
+            _ => {
+                return None;
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
 enum ClassData {
     Certificate(CertificateData),
     PublicKey,
     PrivateKey,
-    SecretKey,
+    SecretKey(SecretKeyData),
 }
 
 impl ClassData {
     fn attr(&self, ty: CkAttributeType) -> Option<Attr<'_>> {
         match self {
             Self::Certificate(data) => data.attr(ty),
+            Self::SecretKey(data) => data.attr(ty),
             _ => None,
         }
     }
@@ -244,7 +307,7 @@ impl ClassData {
             Self::Certificate(_) => ObjectKind::Certificate,
             Self::PublicKey => ObjectKind::PublicKey,
             Self::PrivateKey => ObjectKind::PrivateKey,
-            Self::SecretKey => ObjectKind::SecretKey,
+            Self::SecretKey(_) => ObjectKind::SecretKey,
         }
     }
 }
@@ -285,7 +348,7 @@ impl Object {
 
 struct KeyData {
     key_type: CkKeyType,
-    key_size: Option<usize>,
+    key_size: usize,
     attrs: HashMap<CkAttributeType, Attr<'static>>,
 }
 
@@ -337,7 +400,7 @@ fn configure_rsa(key_data: &PublicKey, mechanisms: &[KeyMechanism]) -> Result<Ke
 
     Ok(KeyData {
         key_type: CkKeyType::Rsa,
-        key_size: Some(size),
+        key_size: size,
         attrs,
     })
 }
@@ -392,41 +455,23 @@ fn configure_ec(key_data: &PublicKey, key_type: EcKeyType) -> Result<KeyData, Er
 
     Ok(KeyData {
         key_type,
-        key_size: Some(size),
+        key_size: size,
         attrs,
     })
 }
 
 // should be an aes key ??
-fn configure_generic(mechanisms: &[KeyMechanism]) -> Result<KeyData, Error> {
-    let mut attrs = HashMap::new();
-
-    attrs.insert(
-        CkAttributeType::KeyType,
-        Attr::from_ck_key_type(CkKeyType::GenericSecret),
-    );
-    attrs.insert(CkAttributeType::Derive, Attr::CK_FALSE);
-    attrs.insert(
-        CkAttributeType::Decrypt,
-        Attr::from_bool(mechanisms.contains(&KeyMechanism::AesDecryptionCbc)),
-    );
-    attrs.insert(
-        CkAttributeType::Encrypt,
-        Attr::from_bool(mechanisms.contains(&KeyMechanism::AesEncryptionCbc)),
-    );
-    attrs.insert(CkAttributeType::Sign, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::SignRecover, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Unwrap, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::WrapWithTrusted, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::ValueLen, Attr::from_ck_ulong(0));
-    attrs.insert(CkAttributeType::AlwaysAuthenticate, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Verify, Attr::CK_FALSE);
-
-    Ok(KeyData {
-        key_type: CkKeyType::GenericSecret,
-        key_size: None,
-        attrs,
-    })
+fn configure_generic(
+    mechanisms: &[KeyMechanism],
+    allowed_mechanisms: Vec<CkMechanismType>,
+) -> SecretKeyData {
+    let decrypt = mechanisms.contains(&KeyMechanism::AesDecryptionCbc);
+    let encrypt = mechanisms.contains(&KeyMechanism::AesEncryptionCbc);
+    SecretKeyData {
+        allowed_mechanisms,
+        decrypt,
+        encrypt,
+    }
 }
 
 pub fn from_key_data(key_data: PublicKey, id: NetHSMId) -> Result<Vec<Object>, Error> {
@@ -438,18 +483,6 @@ pub fn from_key_data(key_data: PublicKey, id: NetHSMId) -> Result<Vec<Object>, E
         Error::KeyField(format!("Unsupported key type: {:?}", key_data.r#type))
     })?;
 
-    let mut attrs = HashMap::new();
-    attrs.insert(CkAttributeType::Local, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::AlwaysAuthenticate, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Sensitive, Attr::CK_TRUE);
-    attrs.insert(CkAttributeType::AlwaysSensitive, Attr::CK_TRUE);
-    attrs.insert(CkAttributeType::Extractable, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::NeverExtractable, Attr::CK_TRUE);
-    attrs.insert(CkAttributeType::VerifyRecover, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Value, Attr::Bytes(vec![]));
-    attrs.insert(CkAttributeType::Trusted, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Wrap, Attr::CK_FALSE);
-
     let mechanisms: Vec<_> = key_data
         .mechanisms
         .iter()
@@ -457,18 +490,45 @@ pub fn from_key_data(key_data: PublicKey, id: NetHSMId) -> Result<Vec<Object>, E
         .flat_map(TryFrom::try_from)
         .collect();
 
-    let key_attrs = match key_type {
-        KeyType::Rsa => configure_rsa(&key_data, &mechanisms)?,
-        KeyType::Ec(key_type) => configure_ec(&key_data, key_type)?,
-        KeyType::Generic => configure_generic(&mechanisms)?,
-    };
-    attrs.extend(key_attrs.attrs);
-
+    // TODO: filter duplicates
     let ck_mech_list: Vec<_> = mechanisms
         .iter()
         .flat_map(|mech| Mechanism::try_from(*mech).ok())
         .map(|m: Mechanism| m.ck_type())
         .collect();
+
+    let key_attrs = match key_type {
+        KeyType::Generic => {
+            let data = configure_generic(&mechanisms, ck_mech_list);
+
+            let secret = Object {
+                class: ClassData::SecretKey(data),
+                attrs: HashMap::new(),
+                id,
+                label: key_data.label.unwrap_or_default(),
+                size: None,
+                mechanisms,
+            };
+
+            return Ok(vec![secret]);
+        }
+        KeyType::Rsa => configure_rsa(&key_data, &mechanisms)?,
+        KeyType::Ec(key_type) => configure_ec(&key_data, key_type)?,
+    };
+
+    let mut attrs = HashMap::new();
+    attrs.extend(key_attrs.attrs);
+
+    attrs.insert(CkAttributeType::AlwaysAuthenticate, Attr::CK_FALSE);
+    attrs.insert(CkAttributeType::VerifyRecover, Attr::CK_FALSE);
+    attrs.insert(CkAttributeType::Value, Attr::Bytes(vec![]));
+    attrs.insert(CkAttributeType::AlwaysSensitive, Attr::CK_TRUE);
+    attrs.insert(CkAttributeType::Extractable, Attr::CK_FALSE);
+    attrs.insert(CkAttributeType::Local, Attr::CK_FALSE);
+    attrs.insert(CkAttributeType::NeverExtractable, Attr::CK_TRUE);
+    attrs.insert(CkAttributeType::Sensitive, Attr::CK_TRUE);
+    attrs.insert(CkAttributeType::Trusted, Attr::CK_FALSE);
+    attrs.insert(CkAttributeType::Wrap, Attr::CK_FALSE);
 
     attrs.insert(
         CkAttributeType::AllowedMechanisms,
@@ -480,25 +540,16 @@ pub fn from_key_data(key_data: PublicKey, id: NetHSMId) -> Result<Vec<Object>, E
         class: ClassData::PrivateKey,
         id: id.clone(),
         label: key_data.label.clone().unwrap_or_default(),
-        size: key_attrs.key_size,
+        size: Some(key_attrs.key_size),
         mechanisms,
     };
-
-    if key_type == KeyType::Generic {
-        let secret = Object {
-            class: ClassData::SecretKey,
-            ..private_key
-        };
-
-        return Ok(vec![secret]);
-    }
 
     let mut public_key = Object {
         attrs: attrs.clone(),
         class: ClassData::PublicKey,
         id,
         label: key_data.label.unwrap_or_default(),
-        size: key_attrs.key_size,
+        size: Some(key_attrs.key_size),
         mechanisms: vec![],
     };
 
