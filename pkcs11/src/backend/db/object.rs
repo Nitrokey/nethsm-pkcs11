@@ -1,4 +1,4 @@
-use std::{collections::HashMap, mem::size_of, slice};
+use std::{mem::size_of, slice};
 
 use base64ct::{Base64, Encoding};
 use config_file::CertificateFormat;
@@ -45,10 +45,6 @@ impl Attr<'_> {
     const CK_TRUE: Self = Self::Byte(cryptoki_sys::CK_TRUE);
     const CK_FALSE: Self = Self::Byte(cryptoki_sys::CK_FALSE);
 
-    fn from_bool(value: bool) -> Self {
-        value.into()
-    }
-
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             Self::Byte(v) => slice::from_ref(v),
@@ -56,20 +52,6 @@ impl Attr<'_> {
             Self::ByteSlice(v) => v,
             Self::CkUlong(v) => v,
         }
-    }
-
-    fn from_ck_key_type(src: CkKeyType) -> Self {
-        let src: cryptoki_sys::CK_KEY_TYPE = src.into();
-        #[cfg(target_endian = "little")]
-        Self::CkUlong(src.to_le_bytes())
-    }
-
-    fn from_ck_mechanism_type_vec(src: Vec<CkMechanismType>) -> Self {
-        src.as_slice().into()
-    }
-
-    fn from_ck_ulong(src: cryptoki_sys::CK_ULONG) -> Self {
-        src.into()
     }
 }
 
@@ -349,6 +331,118 @@ impl RsaPublicKeyData {
 }
 
 #[derive(Debug, Clone)]
+struct PrivateKeyData {
+    ty: PrivateKeyTypeData,
+    allowed_mechanisms: Vec<CkMechanismType>,
+    decrypt: bool,
+    sign: bool,
+}
+
+impl PrivateKeyData {
+    fn attr(&self, ty: CkAttributeType) -> Option<Attr<'_>> {
+        Some(match ty {
+            // § 4.7.2 Key objects
+            // missing: StartDate, EndDate, KeyGenMechanisms
+            // for Id, see Object::attr
+            CkAttributeType::KeyType => self.ty.key_type().into(),
+            CkAttributeType::Derive => false.into(),
+            CkAttributeType::Local => false.into(),
+            CkAttributeType::AllowedMechanisms => self.allowed_mechanisms.as_slice().into(),
+
+            // § 4.9 Private key objects
+            // missing: Subject, UnwrapTemplate, PublicKeyInfo, DeriveTemplate
+            CkAttributeType::Sensitive => true.into(),
+            CkAttributeType::Decrypt => self.decrypt.into(),
+            CkAttributeType::Sign => self.sign.into(),
+            CkAttributeType::SignRecover => false.into(),
+            CkAttributeType::Unwrap => false.into(),
+            CkAttributeType::Extractable => false.into(),
+            CkAttributeType::AlwaysSensitive => true.into(),
+            CkAttributeType::NeverExtractable => true.into(),
+            CkAttributeType::WrapWithTrusted => false.into(),
+            CkAttributeType::AlwaysAuthenticate => false.into(),
+
+            // Extra attributes that are not expected by the spec
+            CkAttributeType::VerifyRecover => false.into(),
+            CkAttributeType::Wrap => false.into(),
+            CkAttributeType::Trusted => false.into(),
+
+            _ => {
+                return self.ty.attr(ty);
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+enum PrivateKeyTypeData {
+    Ec(EcPrivateKeyData),
+    EcEdwards(EcPrivateKeyData),
+    Rsa(RsaPrivateKeyData),
+}
+
+impl PrivateKeyTypeData {
+    fn key_type(&self) -> CkKeyType {
+        match self {
+            Self::Ec(_) => CkKeyType::Ec,
+            Self::EcEdwards(_) => CkKeyType::EcEdwards,
+            Self::Rsa(_) => CkKeyType::Rsa,
+        }
+    }
+
+    fn attr(&self, ty: CkAttributeType) -> Option<Attr<'_>> {
+        match self {
+            Self::Ec(data) => data.attr(ty),
+            Self::EcEdwards(data) => data.attr(ty),
+            Self::Rsa(data) => data.attr(ty),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct EcPrivateKeyData(EcPublicKeyData);
+
+impl EcPrivateKeyData {
+    fn attr(&self, ty: CkAttributeType) -> Option<Attr<'_>> {
+        Some(match ty {
+            // § 6.3.4 Short Weierstrass Elliptic Curve private key objects
+            // § 6.3.6 Edwards Elliptic Curve private key objects
+            CkAttributeType::EcParams => self.0.ec_params.as_slice().into(),
+            CkAttributeType::Value => Attr::ByteSlice(&[]),
+
+            // Extra attributes that are not expected by the spec
+            CkAttributeType::EcPoint => self.0.ec_point.as_slice().into(),
+
+            _ => {
+                return None;
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+struct RsaPrivateKeyData(RsaPublicKeyData);
+
+impl RsaPrivateKeyData {
+    fn attr(&self, ty: CkAttributeType) -> Option<Attr<'_>> {
+        Some(match ty {
+            // § 6.1.2 RSA private key objects
+            // missing: PrivateExponent, Prime1, Prime2, Exponent1, Exponent2, Coefficient
+            CkAttributeType::Modulus => self.0.modulus.as_slice().into(),
+            CkAttributeType::PublicExponent => self.0.public_exponent.as_slice().into(),
+
+            // Extra attributes that are not expected by the spec
+            CkAttributeType::ModulusBits => self.0.modulus_bits.into(),
+            CkAttributeType::Value => Attr::ByteSlice(&[]),
+
+            _ => {
+                return None;
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
 struct SecretKeyData {
     allowed_mechanisms: Vec<CkMechanismType>,
     encrypt: bool,
@@ -401,7 +495,7 @@ impl SecretKeyData {
 enum ClassData {
     Certificate(CertificateData),
     PublicKey(PublicKeyData),
-    PrivateKey,
+    PrivateKey(PrivateKeyData),
     SecretKey(SecretKeyData),
 }
 
@@ -410,8 +504,8 @@ impl ClassData {
         match self {
             Self::Certificate(data) => data.attr(ty),
             Self::PublicKey(data) => data.attr(ty),
+            Self::PrivateKey(data) => data.attr(ty),
             Self::SecretKey(data) => data.attr(ty),
-            _ => None,
         }
     }
 
@@ -419,7 +513,7 @@ impl ClassData {
         match self {
             Self::Certificate(_) => ObjectKind::Certificate,
             Self::PublicKey(_) => ObjectKind::PublicKey,
-            Self::PrivateKey => ObjectKind::PrivateKey,
+            Self::PrivateKey(_) => ObjectKind::PrivateKey,
             Self::SecretKey(_) => ObjectKind::SecretKey,
         }
     }
@@ -428,7 +522,6 @@ impl ClassData {
 #[derive(Debug, Clone)]
 pub struct Object {
     class: ClassData,
-    attrs: HashMap<CkAttributeType, Attr<'static>>,
     pub id: NetHSMId,
     pub label: String,
     pub size: Option<usize>, // the size of the object in bytes
@@ -436,18 +529,6 @@ pub struct Object {
 }
 
 impl Object {
-    #[cfg(test)]
-    pub fn new(id: NetHSMId) -> Self {
-        Self {
-            class: ClassData::PrivateKey,
-            id,
-            attrs: Default::default(),
-            label: Default::default(),
-            size: Default::default(),
-            mechanisms: Default::default(),
-        }
-    }
-
     pub fn update(&mut self, id: Option<NetHSMId>, label: Option<String>) {
         info!("updating {} with id = {id:?}, label = {label:?}", self.id);
         if let Some(id) = id {
@@ -460,13 +541,16 @@ impl Object {
 }
 
 struct KeyData {
-    key_type: CkKeyType,
     key_size: usize,
-    attrs: HashMap<CkAttributeType, Attr<'static>>,
-    public_key: PublicKeyTypeData,
+    public_key: PublicKeyData,
+    private_key: PrivateKeyData,
 }
 
-fn configure_rsa(key_data: &PublicKey, mechanisms: &[KeyMechanism]) -> Result<KeyData, Error> {
+fn configure_rsa(
+    key_data: &PublicKey,
+    mechanisms: &[KeyMechanism],
+    allowed_mechanisms: Vec<CkMechanismType>,
+) -> Result<KeyData, Error> {
     let key_data = key_data
         .public
         .as_ref()
@@ -483,46 +567,38 @@ fn configure_rsa(key_data: &PublicKey, mechanisms: &[KeyMechanism]) -> Result<Ke
     let modulus = Base64::decode_vec(modulus)?;
     let public_exponent = Base64::decode_vec(public_exponent)?;
     let size = modulus.len();
+    let modulus_bits = (size * 8) as CK_ULONG;
 
-    let public_key = PublicKeyTypeData::Rsa(RsaPublicKeyData {
-        modulus: modulus.clone(),
-        modulus_bits: (size * 8) as CK_ULONG,
-        public_exponent: public_exponent.clone(),
-    });
+    let decrypt = mechanisms.iter().any(KeyMechanism::is_rsa_decryption);
+    let sign = mechanisms.iter().any(KeyMechanism::is_rsa_signature);
 
-    let mut attrs = HashMap::new();
-
-    attrs.insert(CkAttributeType::Derive, Attr::CK_FALSE);
-    attrs.insert(
-        CkAttributeType::Decrypt,
-        Attr::from_bool(mechanisms.iter().any(KeyMechanism::is_rsa_decryption)),
-    );
-    attrs.insert(
-        CkAttributeType::Sign,
-        Attr::from_bool(mechanisms.iter().any(KeyMechanism::is_rsa_signature)),
-    );
-    attrs.insert(CkAttributeType::SignRecover, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Unwrap, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::WrapWithTrusted, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Modulus, Attr::Bytes(modulus));
-    attrs.insert(
-        CkAttributeType::PublicExponent,
-        Attr::Bytes(public_exponent),
-    );
-    attrs.insert(
-        CkAttributeType::ModulusBits,
-        Attr::from_ck_ulong((size * 8) as CK_ULONG),
-    );
+    let data = RsaPublicKeyData {
+        modulus,
+        modulus_bits,
+        public_exponent,
+    };
+    let private_key = PrivateKeyData {
+        ty: PrivateKeyTypeData::Rsa(RsaPrivateKeyData(data.clone())),
+        allowed_mechanisms,
+        decrypt,
+        sign,
+    };
+    let public_key = PublicKeyData {
+        ty: PublicKeyTypeData::Rsa(data),
+    };
 
     Ok(KeyData {
-        key_type: CkKeyType::Rsa,
         key_size: size,
-        attrs,
         public_key,
+        private_key,
     })
 }
 
-fn configure_ec(key_data: &PublicKey, key_type: EcKeyType) -> Result<KeyData, Error> {
+fn configure_ec(
+    key_data: &PublicKey,
+    key_type: EcKeyType,
+    allowed_mechanisms: Vec<CkMechanismType>,
+) -> Result<KeyData, Error> {
     let ec_points = key_data
         .public
         .as_ref()
@@ -554,36 +630,33 @@ fn configure_ec(key_data: &PublicKey, key_type: EcKeyType) -> Result<KeyData, Er
     let ec_params = key_params.to_der().map_err(Error::Der)?;
 
     let public_key = EcPublicKeyData {
-        ec_params: ec_params.clone(),
-        ec_point: encoded_points.clone(),
+        ec_params,
+        ec_point: encoded_points,
     };
-    let public_key = match key_type {
-        EcKeyType::Curve25519 => PublicKeyTypeData::EcEdwards(public_key),
-        _ => PublicKeyTypeData::Ec(public_key),
+    let private_key = EcPrivateKeyData(public_key.clone());
+    let (private_key, public_key) = match key_type {
+        EcKeyType::Curve25519 => (
+            PrivateKeyTypeData::EcEdwards(private_key),
+            PublicKeyTypeData::EcEdwards(public_key),
+        ),
+        _ => (
+            PrivateKeyTypeData::Ec(private_key),
+            PublicKeyTypeData::Ec(public_key),
+        ),
     };
 
-    let key_type = match key_type {
-        EcKeyType::Curve25519 => CkKeyType::EcEdwards,
-        _ => CkKeyType::Ec,
+    let private_key = PrivateKeyData {
+        ty: private_key,
+        allowed_mechanisms,
+        decrypt: false,
+        sign: true,
     };
-
-    let mut attrs = HashMap::new();
-
-    attrs.insert(CkAttributeType::KeyType, Attr::from_ck_key_type(key_type));
-    attrs.insert(CkAttributeType::Derive, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Decrypt, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Sign, Attr::CK_TRUE);
-    attrs.insert(CkAttributeType::SignRecover, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Unwrap, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::WrapWithTrusted, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::EcParams, Attr::Bytes(ec_params));
-    attrs.insert(CkAttributeType::EcPoint, Attr::Bytes(encoded_points));
+    let public_key = PublicKeyData { ty: public_key };
 
     Ok(KeyData {
-        key_type,
         key_size: size,
-        attrs,
         public_key,
+        private_key,
     })
 }
 
@@ -630,7 +703,6 @@ pub fn from_key_data(key_data: PublicKey, id: NetHSMId) -> Result<Vec<Object>, E
 
             let secret = Object {
                 class: ClassData::SecretKey(data),
-                attrs: HashMap::new(),
                 id,
                 label: key_data.label.unwrap_or_default(),
                 size: None,
@@ -639,57 +711,20 @@ pub fn from_key_data(key_data: PublicKey, id: NetHSMId) -> Result<Vec<Object>, E
 
             return Ok(vec![secret]);
         }
-        KeyType::Rsa => configure_rsa(&key_data, &mechanisms)?,
-        KeyType::Ec(key_type) => configure_ec(&key_data, key_type)?,
+        KeyType::Rsa => configure_rsa(&key_data, &mechanisms, ck_mech_list)?,
+        KeyType::Ec(key_type) => configure_ec(&key_data, key_type, ck_mech_list)?,
     };
 
-    let mut attrs = HashMap::new();
-
-    attrs.insert(CkAttributeType::AlwaysAuthenticate, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::VerifyRecover, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::Value, Attr::Bytes(vec![]));
-    attrs.insert(CkAttributeType::AlwaysSensitive, Attr::CK_TRUE);
-    attrs.insert(CkAttributeType::Extractable, Attr::CK_FALSE);
-    attrs.insert(CkAttributeType::NeverExtractable, Attr::CK_TRUE);
-    attrs.insert(CkAttributeType::Sensitive, Attr::CK_TRUE);
-
-    let mut private_key = Object {
-        attrs,
-        class: ClassData::PrivateKey,
+    let private_key = Object {
+        class: ClassData::PrivateKey(key_attrs.private_key),
         id: id.clone(),
         label: key_data.label.clone().unwrap_or_default(),
         size: Some(key_attrs.key_size),
         mechanisms,
     };
 
-    private_key.attrs.insert(
-        CkAttributeType::AllowedMechanisms,
-        Attr::from_ck_mechanism_type_vec(ck_mech_list),
-    );
-    private_key.attrs.insert(
-        CkAttributeType::KeyType,
-        Attr::from_ck_key_type(key_attrs.key_type),
-    );
-    private_key
-        .attrs
-        .insert(CkAttributeType::Local, Attr::CK_FALSE);
-    private_key
-        .attrs
-        .insert(CkAttributeType::VerifyRecover, Attr::CK_FALSE);
-    private_key
-        .attrs
-        .insert(CkAttributeType::Wrap, Attr::CK_FALSE);
-    private_key
-        .attrs
-        .insert(CkAttributeType::Trusted, Attr::CK_FALSE);
-    private_key.attrs.extend(key_attrs.attrs);
-
-    let data = PublicKeyData {
-        ty: key_attrs.public_key,
-    };
     let public_key = Object {
-        attrs: HashMap::new(),
-        class: ClassData::PublicKey(data),
+        class: ClassData::PublicKey(key_attrs.public_key),
         id,
         label: key_data.label.unwrap_or_default(),
         size: Some(key_attrs.key_size),
@@ -722,7 +757,6 @@ pub fn from_cert_data(
     let size = cert_der.len();
     let data = CertificateData::new(cert_der, &cert)?;
     Ok(Object {
-        attrs: HashMap::new(),
         class: ClassData::Certificate(data),
         id: key_id,
         label: key_data.label.unwrap_or_default(),
@@ -749,13 +783,8 @@ impl Object {
             CkAttributeType::Id => Pkcs11Id::from(&self.id).into(),
 
             _ => {
-                if let Some(value) = self.class.attr(attr_type) {
-                    // Class attributes
-                    value
-                } else {
-                    // Extra attributes
-                    Attr::ByteSlice(self.attrs.get(&attr_type)?.as_bytes())
-                }
+                // Class attributes
+                return self.class.attr(attr_type);
             }
         })
     }
@@ -910,7 +939,7 @@ Pa3ix8vNFbBTtS6iBdbOPse5qgRV0DC94ocedzKw4QzQRa5REIniJ2X8hVoVAcBh
         for (attr, value) in bool_attrs {
             assert_eq!(
                 object.attr(*attr),
-                Some(Attr::from_bool(*value)),
+                Some(Attr::from(*value)),
                 "attr = {attr:?}"
             );
         }
@@ -924,7 +953,7 @@ Pa3ix8vNFbBTtS6iBdbOPse5qgRV0DC94ocedzKw4QzQRa5REIniJ2X8hVoVAcBh
         for (attr, value) in ulong_attrs {
             assert_eq!(
                 object.attr(*attr),
-                Some(Attr::from_ck_ulong(*value)),
+                Some(Attr::from(*value)),
                 "attr = {attr:?}"
             );
         }
@@ -1008,7 +1037,7 @@ Pa3ix8vNFbBTtS6iBdbOPse5qgRV0DC94ocedzKw4QzQRa5REIniJ2X8hVoVAcBh
                 }
                 assert_eq!(
                     secret_key.attr(CkAttributeType::AllowedMechanisms),
-                    Some(Attr::from_ck_mechanism_type_vec(mechanisms))
+                    Some(Attr::from(mechanisms.as_slice()))
                 );
             }
         }
@@ -1195,7 +1224,7 @@ Pa3ix8vNFbBTtS6iBdbOPse5qgRV0DC94ocedzKw4QzQRa5REIniJ2X8hVoVAcBh
                 }
                 assert_eq!(
                     private_key.attr(CkAttributeType::AllowedMechanisms),
-                    Some(Attr::from_ck_mechanism_type_vec(mechanisms))
+                    Some(Attr::from(mechanisms.as_slice()))
                 );
             }
         }

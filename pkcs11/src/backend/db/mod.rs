@@ -134,14 +134,35 @@ impl Db {
 
 #[cfg(test)]
 mod tests {
+    use nethsm_sdk_rs::models::{KeyMechanism, KeyPublicData, KeyRestrictions, KeyType, PublicKey};
+
     use super::*;
     use crate::backend::key::NetHSMId;
+
+    const EC_KEY_DATA: &str =
+        "BEOd6komOh7iaKJGoOJlmnEGyXPru2D4c46K1I11VKPnoUjTaneez4Xhb+fJWQKzQalkqNBmhehZK3AwH6hecvg=";
+
+    fn ec_key(label: &str) -> PublicKey {
+        let mut public_key = PublicKey::new(
+            vec![KeyMechanism::EcdsaSignature],
+            KeyType::EcP256,
+            KeyRestrictions::new(),
+            0,
+        );
+        let mut public_data = KeyPublicData::new();
+        public_data.data = Some(EC_KEY_DATA.to_owned());
+        public_key.public = Some(Box::new(public_data));
+        public_key.label = Some(label.to_owned());
+        public_key
+    }
 
     #[test]
     fn test_adding_same_object() {
         let id = NetHSMId::try_from("id".to_owned()).unwrap();
+        let key_data = ec_key("id");
         let mut db = Db::new();
-        let object = Object::new(id);
+        let objects = object::from_key_data(key_data, id).unwrap();
+        let object = objects.first().unwrap();
 
         let (handle1, object1) = db.add_object(object.clone());
         let (handle2, object2) = db.add_object(object.clone());
