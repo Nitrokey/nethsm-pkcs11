@@ -294,6 +294,43 @@ struct EcPublicKeyData {
 }
 
 impl EcPublicKeyData {
+    fn new(key_data: &PublicKey, key_type: EcKeyType) -> Result<Self, Error> {
+        let ec_points = key_data
+            .public
+            .as_ref()
+            .ok_or(Error::KeyField("public".to_string()))?
+            .data
+            .as_ref()
+            .ok_or(Error::KeyField("data".to_string()))?;
+
+        let size = key_type.key_size();
+
+        trace!("EC key data: {ec_points:?}");
+
+        let mut ec_point_bytes = Base64::decode_vec(ec_points)?;
+
+        trace!("EC key data bytes length : {}", ec_point_bytes.len());
+
+        // add padding
+        while ec_point_bytes.len() < size / 8 {
+            ec_point_bytes.insert(0, 0);
+        }
+
+        trace!("EC key data bytes: {ec_point_bytes:?}");
+
+        let encoded_points = OctetString::new(ec_point_bytes).unwrap().to_der().unwrap();
+
+        trace!("EC key data encoded len : {}", encoded_points.len());
+
+        let key_params = key_type.to_asn1();
+        let ec_params = key_params.to_der().map_err(Error::Der)?;
+
+        Ok(Self {
+            ec_params,
+            ec_point: encoded_points,
+        })
+    }
+
     fn attr(&self, ty: CkAttributeType) -> Option<Attr<'_>> {
         Some(match ty {
             // § 6.3.3 Short Weierstrass Elliptic Curve public key objects
@@ -316,6 +353,31 @@ struct RsaPublicKeyData {
 }
 
 impl RsaPublicKeyData {
+    fn new(key_data: &PublicKey) -> Result<Self, Error> {
+        let key_data = key_data
+            .public
+            .as_ref()
+            .ok_or(Error::KeyField("public".to_string()))?;
+
+        let modulus = key_data
+            .modulus
+            .as_ref()
+            .ok_or(Error::KeyField("modulus".to_string()))?;
+        let public_exponent = key_data
+            .public_exponent
+            .as_ref()
+            .ok_or(Error::KeyField("public_exponent".to_string()))?;
+        let modulus = Base64::decode_vec(modulus)?;
+        let public_exponent = Base64::decode_vec(public_exponent)?;
+        let size = modulus.len();
+
+        Ok(Self {
+            modulus,
+            modulus_bits: (size * 8) as CK_ULONG,
+            public_exponent,
+        })
+    }
+
     fn attr(&self, ty: CkAttributeType) -> Option<Attr<'_>> {
         Some(match ty {
             // § 6.1.2 RSA public key objects
@@ -551,32 +613,12 @@ fn configure_rsa(
     mechanisms: &[KeyMechanism],
     allowed_mechanisms: Vec<CkMechanismType>,
 ) -> Result<KeyData, Error> {
-    let key_data = key_data
-        .public
-        .as_ref()
-        .ok_or(Error::KeyField("public".to_string()))?;
-
-    let modulus = key_data
-        .modulus
-        .as_ref()
-        .ok_or(Error::KeyField("modulus".to_string()))?;
-    let public_exponent = key_data
-        .public_exponent
-        .as_ref()
-        .ok_or(Error::KeyField("public_exponent".to_string()))?;
-    let modulus = Base64::decode_vec(modulus)?;
-    let public_exponent = Base64::decode_vec(public_exponent)?;
-    let size = modulus.len();
-    let modulus_bits = (size * 8) as CK_ULONG;
+    let data = RsaPublicKeyData::new(key_data)?;
+    let size = data.modulus.len();
 
     let decrypt = mechanisms.iter().any(KeyMechanism::is_rsa_decryption);
     let sign = mechanisms.iter().any(KeyMechanism::is_rsa_signature);
 
-    let data = RsaPublicKeyData {
-        modulus,
-        modulus_bits,
-        public_exponent,
-    };
     let private_key = PrivateKeyData {
         ty: PrivateKeyTypeData::Rsa(RsaPrivateKeyData(data.clone())),
         allowed_mechanisms,
@@ -599,40 +641,7 @@ fn configure_ec(
     key_type: EcKeyType,
     allowed_mechanisms: Vec<CkMechanismType>,
 ) -> Result<KeyData, Error> {
-    let ec_points = key_data
-        .public
-        .as_ref()
-        .ok_or(Error::KeyField("public".to_string()))?
-        .data
-        .as_ref()
-        .ok_or(Error::KeyField("data".to_string()))?;
-
-    let size = key_type.key_size();
-
-    trace!("EC key data: {ec_points:?}");
-
-    let mut ec_point_bytes = Base64::decode_vec(ec_points)?;
-
-    trace!("EC key data bytes length : {}", ec_point_bytes.len());
-
-    // add padding
-    while ec_point_bytes.len() < size / 8 {
-        ec_point_bytes.insert(0, 0);
-    }
-
-    trace!("EC key data bytes: {ec_point_bytes:?}");
-
-    let encoded_points = OctetString::new(ec_point_bytes).unwrap().to_der().unwrap();
-
-    trace!("EC key data encoded len : {}", encoded_points.len());
-
-    let key_params = key_type.to_asn1();
-    let ec_params = key_params.to_der().map_err(Error::Der)?;
-
-    let public_key = EcPublicKeyData {
-        ec_params,
-        ec_point: encoded_points,
-    };
+    let public_key = EcPublicKeyData::new(key_data, key_type)?;
     let private_key = EcPrivateKeyData(public_key.clone());
     let (private_key, public_key) = match key_type {
         EcKeyType::Curve25519 => (
@@ -654,7 +663,7 @@ fn configure_ec(
     let public_key = PublicKeyData { ty: public_key };
 
     Ok(KeyData {
-        key_size: size,
+        key_size: key_type.key_size(),
         public_key,
         private_key,
     })
