@@ -84,7 +84,7 @@ impl Db {
         let found = self
             .objects
             .iter_mut()
-            .find(|(_, obj)| obj.id == object.id && obj.kind == object.kind);
+            .find(|(_, obj)| obj.id == object.id && obj.kind() == object.kind());
 
         if let Some((handle, obj)) = found {
             *obj = object;
@@ -119,7 +119,8 @@ impl Db {
             if &object.id == old_id {
                 info!(
                     "Updating object {:?}:{} with id = {new_id:?}, label = {new_label:?}",
-                    object.kind, object.id,
+                    object.kind(),
+                    object.id,
                 );
                 object.update(new_id.cloned(), new_label.map(|s| s.to_owned()));
             }

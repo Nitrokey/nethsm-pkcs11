@@ -75,6 +75,14 @@ macro_rules! impl_enum {
             Other(cryptoki_sys::$type),
         }
 
+        impl $name {
+            pub const SUPPORTED: &[Self] = &[
+                $(
+                    Self::$variant,
+                )+
+            ];
+        }
+
         impl From<$name> for cryptoki_sys::$type {
             fn from(value: $name) -> Self {
                 match value {

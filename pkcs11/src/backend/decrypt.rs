@@ -33,7 +33,7 @@ impl DecryptCtx {
 
         if !key.mechanisms.contains(&api_mech) {
             return Err(Error::InvalidMechanism(
-                (key.id.clone(), key.kind),
+                (key.id.clone(), key.kind()),
                 mechanism,
             ));
         }

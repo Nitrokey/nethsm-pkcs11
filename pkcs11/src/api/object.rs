@@ -118,7 +118,7 @@ fn get_attribute_value(
     trace!(
         "C_GetAttributeValue() object id : {} {:?}",
         object.id,
-        object.kind
+        object.kind()
     );
 
     let mut template = unsafe { CkRawAttrTemplate::from_raw_ptr(template_ptr, count as usize) }
