@@ -41,7 +41,7 @@ impl EncryptCtx {
         if !key.mechanisms.contains(&api_mech) {
             debug!("Tried to encrypt with an invalid mechanism: {mechanism:?}");
             return Err(Error::InvalidMechanism(
-                (key.id.clone(), key.kind),
+                (key.id.clone(), key.kind()),
                 mechanism,
             ));
         }

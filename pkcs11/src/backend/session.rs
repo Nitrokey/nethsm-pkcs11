@@ -456,7 +456,7 @@ impl Session {
                 let db = self.db.0.lock()?;
                 db.iter()
                     .filter(|(_, obj)| {
-                        &obj.id == key_id && kind.map(|k| k == obj.kind).unwrap_or(true)
+                        &obj.id == key_id && kind.map(|k| k == obj.kind()).unwrap_or(true)
                     })
                     .map(|(handle, obj)| (handle, obj.clone()))
                     .collect()
@@ -476,7 +476,7 @@ impl Session {
 
         Ok(result
             .into_iter()
-            .filter(|(_, obj)| kind.map(|kind| kind == obj.kind).unwrap_or(true))
+            .filter(|(_, obj)| kind.map(|kind| kind == obj.kind()).unwrap_or(true))
             .filter(|(_, obj)| label.map(|label| label == obj.label).unwrap_or(true))
             .map(|(handle, _)| handle)
             .collect())
@@ -647,10 +647,10 @@ impl Session {
             }
         }?;
 
-        debug!("Deleting key {} {:?}", key.id, key.kind);
+        debug!("Deleting key {} {:?}", key.id, key.kind());
 
         let mut delete_related_objects = false;
-        match key.kind {
+        match key.kind() {
             ObjectKind::Certificate => {
                 self.login_ctx.try_(
                     |api_config| default_api::keys_key_id_cert_delete(api_config, key.id.as_str()),

@@ -118,7 +118,7 @@ fn get_attribute_value(
     trace!(
         "C_GetAttributeValue() object id : {} {:?}",
         object.id,
-        object.kind
+        object.kind()
     );
 
     let mut template = unsafe { CkRawAttrTemplate::from_raw_ptr(template_ptr, count as usize) }
@@ -342,9 +342,11 @@ fn set_attribute_value(
 mod tests {
     use std::sync::{Arc, Condvar, Mutex};
 
+    use nethsm_sdk_rs::models::{KeyMechanism, KeyPublicData, KeyRestrictions, KeyType, PublicKey};
+
     use crate::{
         backend::{
-            db::{Db, Object},
+            db::{object, Db},
             login::LoginCtx,
             session::Session,
             slot::{get_slot, init_for_tests},
@@ -353,6 +355,23 @@ mod tests {
     };
 
     use super::*;
+
+    const EC_KEY_DATA: &str =
+        "BEOd6komOh7iaKJGoOJlmnEGyXPru2D4c46K1I11VKPnoUjTaneez4Xhb+fJWQKzQalkqNBmhehZK3AwH6hecvg=";
+
+    fn ec_key(label: &str) -> PublicKey {
+        let mut public_key = PublicKey::new(
+            vec![KeyMechanism::EcdsaSignature],
+            KeyType::EcP256,
+            KeyRestrictions::new(),
+            0,
+        );
+        let mut public_data = KeyPublicData::new();
+        public_data.data = Some(EC_KEY_DATA.to_owned());
+        public_key.public = Some(Box::new(public_data));
+        public_key.label = Some(label.to_owned());
+        public_key
+    }
 
     #[test]
     fn test_find_objects_init_bad_arguments() {
@@ -473,7 +492,9 @@ mod tests {
         let size = 32;
         let mut db = Db::new();
         let id = NetHSMId::try_from("test".to_owned()).unwrap();
-        let mut object = Object::new(id);
+        let key_data = ec_key("id");
+        let objects = object::from_key_data(key_data, id).unwrap();
+        let mut object = objects.first().unwrap().clone();
         object.size = Some(size);
         let (object_handle, _) = db.add_object(object);
 

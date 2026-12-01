@@ -22,7 +22,7 @@ pub struct SignCtx {
 
 impl SignCtx {
     pub fn init(mechanism: Mechanism, key: Object, login_ctx: &LoginCtx) -> Result<Self, Error> {
-        trace!("key_type: {:?}", key.kind);
+        trace!("key_type: {:?}", key.kind());
 
         if !login_ctx.can_run_mode(crate::backend::login::UserMode::Operator) {
             return Err(Error::NotLoggedIn(login::UserMode::Operator));
@@ -46,7 +46,8 @@ impl SignCtx {
 
         if !key.mechanisms.contains(&api_mech) {
             debug!("Tried to sign with an invalid mechanism for this key: {mechanism:?}");
-            return Err(Error::InvalidMechanism((key.id, key.kind), mechanism));
+            let kind = key.kind();
+            return Err(Error::InvalidMechanism((key.id, kind), mechanism));
         }
 
         Ok(Self {
