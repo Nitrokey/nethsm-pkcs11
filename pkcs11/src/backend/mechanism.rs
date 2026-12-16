@@ -527,9 +527,9 @@ impl Mechanism {
     }
 
     pub fn ck_info(&self) -> cryptoki_sys::CK_MECHANISM_INFO {
-        let (min_bits, max_bits) = match self {
+        let (min_size, max_size) = match self {
             // Self::Digest(_) => (0, 0),
-            Self::AesCbc(_) | Self::GenerateAes => (128, 256),
+            Self::AesCbc(_) | Self::GenerateAes => (16, 32),
             Self::RsaPkcs(_) | Self::RsaPkcsPss(_, _) | Self::RsaX509 | Self::GenerateRsa => {
                 (Self::RSA_MIN_KEY_BITS, Self::RSA_MAX_KEY_BITS)
             }
@@ -539,8 +539,8 @@ impl Mechanism {
             Self::GenerateGeneric => (128, 256),
         };
         cryptoki_sys::CK_MECHANISM_INFO {
-            ulMinKeySize: min_bits,
-            ulMaxKeySize: max_bits,
+            ulMinKeySize: min_size,
+            ulMaxKeySize: max_size,
             flags: self.ck_flags(),
         }
     }
