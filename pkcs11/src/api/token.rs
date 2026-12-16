@@ -694,4 +694,27 @@ mod tests {
         let result = C_InitToken(0, std::ptr::null_mut(), 0, std::ptr::null_mut());
         assert_eq!(result, cryptoki_sys::CKR_FUNCTION_NOT_SUPPORTED);
     }
+
+    #[test]
+    fn aes_key_sizes() {
+        let _guard = init_for_tests();
+
+        let mechs_and_sizes = [
+            (cryptoki_sys::CKM_AES_KEY_GEN, 16, 32),
+            (cryptoki_sys::CKM_AES_CBC, 16, 32),
+            (cryptoki_sys::CKM_GENERIC_SECRET_KEY_GEN, 128, 256),
+        ];
+        for (ty, min, max) in mechs_and_sizes {
+            let mut info = cryptoki_sys::CK_MECHANISM_INFO {
+                ulMinKeySize: 0,
+                ulMaxKeySize: 0,
+                flags: 0,
+            };
+
+            let rv = C_GetMechanismInfo(0, ty, &mut info);
+            assert_eq!(rv, cryptoki_sys::CKR_OK);
+            assert_eq!(info.ulMinKeySize, min);
+            assert_eq!(info.ulMaxKeySize, max);
+        }
+    }
 }
