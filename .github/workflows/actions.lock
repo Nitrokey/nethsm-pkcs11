@@ -7,8 +7,6 @@ workflows:
         - 'actions/checkout@v7'
         - 'actions/download-artifact@v8'
         - 'actions/upload-artifact@v7'
-        - 'dtolnay/rust-toolchain@master'
-        - 'dtolnay/rust-toolchain@stable'
         - 'laverdet/alpine-arm64@v1'
         - 'softprops/action-gh-release@v3'
         - 'swatinem/rust-cache@v2'
@@ -17,8 +15,6 @@ workflows:
         - 'actions/download-artifact@v8'
         - 'actions/upload-artifact@v7'
         - 'codecov/codecov-action@v7'
-        - 'dtolnay/rust-toolchain@master'
-        - 'dtolnay/rust-toolchain@stable'
         - 'swatinem/rust-cache@v2'
 dependencies:
     'actions/checkout@v7':
@@ -48,16 +44,6 @@ dependencies:
         repo_id: 200299178
         uses:
             - 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd'
-    'dtolnay/rust-toolchain@master':
-        ref: 'master'
-        commit: 'sha1-df2a88e9fe4098bad09cb42c3dec7187f15861fc'
-        owner_id: 1940490
-        repo_id: 260749683
-    'dtolnay/rust-toolchain@stable':
-        ref: 'stable'
-        commit: 'sha1-39008827e6b4319a349e9a42dfc90579dd25f1ca'
-        owner_id: 1940490
-        repo_id: 260749683
     'laverdet/alpine-arm64@v1':
         ref: 'v1'
         commit: 'sha1-7f0f72ee2f71eb2324e5888e8b6e42b1b53e6160'
