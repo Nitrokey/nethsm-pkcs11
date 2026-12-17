@@ -36,6 +36,8 @@ pub enum InitializationError {
     NoUser(String),
     #[error("No instance given for a slot")]
     NoInstance,
+    #[error("Failed to initialize TLS protocol versions")]
+    TlsVersions(#[from] rustls::Error),
 }
 
 pub fn initialize_with_configs(
@@ -66,9 +68,6 @@ pub fn initialize_with_configs(
 }
 
 pub fn initialize() -> Result<(Device, P11Config), InitializationError> {
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .ok();
     initialize_with_configs(config_files())
 }
 
@@ -208,7 +207,12 @@ fn slot_from_config(slot: &SlotConfig) -> Result<Slot, InitializationError> {
     );
     let mut instances = Vec::new();
     for instance in &slot.instances {
-        let tls_conf = rustls::ClientConfig::builder();
+        let tls_conf = rustls::ClientConfig::builder_with_provider(
+            // The NETHSM TLS stack currently does not support PQC key exchanges either
+            #[expect(deprecated)]
+            Arc::new(rustls::crypto::ring::default_provider()),
+        )
+        .with_safe_default_protocol_versions()?;
 
         let tls_conf = if instance.danger_insecure_cert {
             tls_conf
