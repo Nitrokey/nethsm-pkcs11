@@ -4,6 +4,7 @@
 
 - Return network errors as `CKR_DEVICE_REMOVED` from `C_GetSlotInfo`
 - Include `HostNotFound` into network errors
+- Return AES key sizes in bytes not bits
 
 ## [3.0.1][] (2026-10-21)
 
