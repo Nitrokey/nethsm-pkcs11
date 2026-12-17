@@ -15,7 +15,7 @@ serde = { version = "1", features = ["derive"], default-features = false }
 serde_yaml = "0.9.22"
 serde_json = { default-features = false, version = "1.0.64" }
 nethsm-sdk-rs = "4"
-rustls = { version = "0.23", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 rustls-native-certs = "0.8"
 base64ct = { version = "1.6", default-features = false }
 hex = "0.4"
@@ -35,7 +35,7 @@ md-5 = "0.11"
 config_file = { path = "config_file" }
 
 # Needed to prevent breaking change with rustls updates
-ureq = { version = "=3.5.2", default-features  = false }
+ureq = { version = "=3.6.0", default-features  = false }
 rustls-pki-types = "1.11.0"
 socket2 = { version = "0.6", features = ["all"] }
 
